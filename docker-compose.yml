@@ -1,0 +1,81 @@
+version: '3.9'
+
+services:
+  # ─── PostgreSQL ───────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: rzero-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rzero}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rzero_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-rzero_learning}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rzero}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ─── MongoDB ──────────────────────────────────────────────────
+  mongodb:
+    image: mongo:7-jammy
+    container_name: rzero-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-rzero}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-rzero_secret}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── FastAPI Backend ──────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: rzero-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-rzero}:${POSTGRES_PASSWORD:-rzero_secret}@postgres:5432/${POSTGRES_DB:-rzero_learning}
+      MONGODB_URL: mongodb://${MONGO_USER:-rzero}:${MONGO_PASSWORD:-rzero_secret}@mongodb:27017
+      MONGODB_DB_NAME: rzero_evodb
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - model_checkpoints:/app/checkpoints
+
+  # ─── Next.js Frontend ────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: rzero-frontend
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://backend:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  mongodata:
+  model_checkpoints:
